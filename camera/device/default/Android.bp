@@ -36,6 +36,7 @@ cc_library_shared {
         "ExternalCameraDeviceSession.cpp",
         "ExternalCameraOfflineSession.cpp",
         "ExternalCameraUtils.cpp",
+        "V4l2MediaPipeline.cpp",
         "convert.cpp",
     ],
     shared_libs: [

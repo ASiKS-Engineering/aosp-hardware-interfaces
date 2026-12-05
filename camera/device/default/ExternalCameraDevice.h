@@ -106,6 +106,11 @@ class ExternalCameraDevice : public BnCameraDevice {
 
     status_t calculateMinFps(::android::hardware::camera::common::V1_0::helper::CameraMetadata*);
 
+    // ANDROID_INFO_VERSION = "v4l2:<driver>:<card>[:<sensor>]" so apps can tell the cameras
+    // apart (e.g. "v4l2:stk1160:..." for the analog dongle, "v4l2:rp1-cfe:..." for CSI/GMSL).
+    status_t initInfoVersion(int fd,
+                             ::android::hardware::camera::common::V1_0::helper::CameraMetadata*);
+
     static void getFrameRateList(int fd, double fpsUpperBound, SupportedV4L2Format* format);
 
     // Select the PAL/NTSC standard (property vendor.camera.analog_std) on analog capture devices.
@@ -158,6 +163,7 @@ class ExternalCameraDevice : public BnCameraDevice {
             ANDROID_CONTROL_MAX_REGIONS,
             ANDROID_FLASH_INFO_AVAILABLE,
             ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL,
+            ANDROID_INFO_VERSION,
             ANDROID_JPEG_AVAILABLE_THUMBNAIL_SIZES,
             ANDROID_LENS_FACING,
             ANDROID_LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,

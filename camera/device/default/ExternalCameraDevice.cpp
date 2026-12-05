@@ -19,6 +19,7 @@
 #include <log/log.h>
 
 #include "ExternalCameraDevice.h"
+#include "V4l2MediaPipeline.h"
 
 #include <aidl/android/hardware/camera/common/Status.h>
 #include <convert.h>
@@ -314,6 +315,32 @@ status_t ExternalCameraDevice::initCameraCharacteristics() {
         return ret;
     }
 
+    ret = initInfoVersion(fd.get(), &mCameraCharacteristics);
+    if (ret != OK) {
+        ALOGE("%s: init info version failed: errorno %d", __FUNCTION__, ret);
+        mCameraCharacteristics.clear();
+        return ret;
+    }
+
+    return OK;
+}
+
+status_t ExternalCameraDevice::initInfoVersion(
+        int fd, ::android::hardware::camera::common::V1_0::helper::CameraMetadata* metadata) {
+    v4l2_capability cap{};
+    if (TEMP_FAILURE_RETRY(ioctl(fd, VIDIOC_QUERYCAP, &cap)) < 0) {
+        return OK;  // Optional key
+    }
+    std::string version = std::string("v4l2:") + reinterpret_cast<const char*>(cap.driver) + ":" +
+                          reinterpret_cast<const char*>(cap.card);
+    if (auto pipeline = V4l2MediaPipeline::fromVideoNode(fd)) {
+        version += ":" + pipeline->sensorName();
+    }
+    if (metadata->update(ANDROID_INFO_VERSION, String8(version.c_str()))) {
+        ALOGE("Update ANDROID_INFO_VERSION failed!");
+        return -EINVAL;
+    }
+    ALOGI("%s: %s is %s", __FUNCTION__, mDevicePath.c_str(), version.c_str());
     return OK;
 }
 
@@ -906,6 +933,52 @@ std::vector<SupportedV4L2Format> ExternalCameraDevice::getCandidateSupportedForm
         const std::vector<ExternalCameraConfig::FpsLimitation>& depthFpsLimits,
         const Size& minStreamSize, bool depthEnabled) {
     std::vector<SupportedV4L2Format> outFmts;
+
+    if (auto pipeline = V4l2MediaPipeline::fromVideoNode(fd)) {
+        // Media-controller node (CSI-2 receiver, e.g. GMSL): sizes and rates come from the
+        // sensor subdevice, the video node itself accepts any size.
+        constexpr double kDefaultSensorFps = 30.0;
+        for (const auto& size : pipeline->frameSizes()) {
+            if (size.height > size.width || size.width < static_cast<uint32_t>(minStreamSize.width) ||
+                size.height < static_cast<uint32_t>(minStreamSize.height)) {
+                continue;
+            }
+            double fpsUpperBound = -1.0;
+            for (const auto& limit : fpsLimits) {
+                if ((cropType == VERTICAL) ? size.width <= static_cast<uint32_t>(limit.size.width)
+                                           : size.height <= static_cast<uint32_t>(limit.size.height)) {
+                    fpsUpperBound = limit.fpsUpperBound;
+                    break;
+                }
+            }
+            double fps = pipeline->frameRate(size);
+            if (fps <= 0.0) {
+                fps = kDefaultSensorFps;
+            }
+            if (fpsUpperBound < 0.0 || fps > fpsUpperBound) {
+                ALOGW("%s: %ux%u@%.1f exceeds the FpsList of external_camera_config.xml",
+                      __FUNCTION__, size.width, size.height, fps);
+                continue;
+            }
+            SupportedV4L2Format format{.width = static_cast<int32_t>(size.width),
+                                       .height = static_cast<int32_t>(size.height),
+                                       .fourcc = V4L2_PIX_FMT_UYVY};
+            // Rates are stored as frame intervals (seconds per frame).
+            format.frameRates.push_back({1000, static_cast<uint32_t>(fps * 1000.0 + 0.5)});
+            outFmts.push_back(format);
+        }
+        trimSupportedFormats(cropType, &outFmts);
+        return outFmts;
+    }
+
+    v4l2_capability capability{};
+    if (TEMP_FAILURE_RETRY(ioctl(fd, VIDIOC_QUERYCAP, &capability)) == 0 &&
+        (capability.device_caps & V4L2_CAP_IO_MC)) {
+        // Media-controller node without YUV sensor (e.g. Bayer sensor owned by libcamera, or an
+        // ISP node): never treat it like a UVC camera.
+        return outFmts;
+    }
+
     struct v4l2_fmtdesc fmtdesc {
         .index = 0, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE
     };

@@ -19,6 +19,7 @@
 #include <log/log.h>
 
 #include "ExternalCameraDeviceSession.h"
+#include "V4l2MediaPipeline.h"
 
 #include <Exif.h>
 #include <ExternalCameraOfflineSession.h>
@@ -1057,6 +1058,16 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
     if (ret != OK) {
         ALOGE("%s: stop v4l2 streaming failed: ret %d", __FUNCTION__, ret);
         return ret;
+    }
+
+    // Media-controller nodes (CSI-2/GMSL): enable the link and set the format along the chain.
+    if (auto pipeline = V4l2MediaPipeline::fromVideoNode(mV4l2Fd.get())) {
+        if (!pipeline->configure({static_cast<uint32_t>(v4l2Fmt.width),
+                                  static_cast<uint32_t>(v4l2Fmt.height)})) {
+            ALOGE("%s: media pipeline setup for %dx%d failed", __FUNCTION__, v4l2Fmt.width,
+                  v4l2Fmt.height);
+            return -EINVAL;
+        }
     }
 
     // VIDIOC_S_FMT w/h/fmt
@@ -2844,8 +2855,12 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
                     mYu12Frame->mWidth, mYu12Frame->mHeight, mYu12Frame->mWidth,
                     mYu12Frame->mHeight, libyuv::kRotate0, libyuv::FOURCC_RAW);
         } else if (req->frameIn->mFourcc == V4L2_PIX_FMT_UYVY) {
-            const size_t uyvyStride = 2 * mYu12Frame->mWidth;
-            if (inDataSize < uyvyStride * mYu12Frame->mHeight) {
+            // CSI-2 receivers (rp1-cfe) pad every line, bytesused = bytesperline * height.
+            // Analog dongles deliver tightly packed lines.
+            const size_t packedStride = 2 * mYu12Frame->mWidth;
+            const size_t uyvyStride =
+                    std::max(packedStride, inDataSize / std::max<size_t>(mYu12Frame->mHeight, 1));
+            if (inDataSize < packedStride * mYu12Frame->mHeight) {
                 res = -1;
             } else {
                 res = libyuv::UYVYToI420(
