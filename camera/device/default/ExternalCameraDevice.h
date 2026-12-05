@@ -75,7 +75,7 @@ class ExternalCameraDevice : public BnCameraDevice {
             const std::shared_ptr<ICameraDeviceCallback>&, const ExternalCameraConfig& cfg,
             const std::vector<SupportedV4L2Format>& sortedFormats, const CroppingType& croppingType,
             const common::V1_0::helper::CameraMetadata& chars, const std::string& cameraId,
-            unique_fd v4l2Fd);
+            unique_fd v4l2Fd, v4l2_buf_type captureType);
 
     bool isInitFailedLocked();
 
@@ -101,8 +101,9 @@ class ExternalCameraDevice : public BnCameraDevice {
     template <size_t SIZE>
     status_t initOutputCharsKeysByFormat(
             ::android::hardware::camera::common::V1_0::helper::CameraMetadata* metadata,
-            uint32_t fourcc, const std::array<int, SIZE>& halFormats, int streamConfigTag,
-            int streamConfiguration, int minFrameDuration, int stallDuration);
+            const std::vector<uint32_t>& fourccs, const std::array<int, SIZE>& halFormats,
+            int streamConfigTag, int streamConfigurationKey, int minFrameDurationKey,
+            int stallDurationKey);
 
     status_t calculateMinFps(::android::hardware::camera::common::V1_0::helper::CameraMetadata*);
 
@@ -139,6 +140,7 @@ class ExternalCameraDevice : public BnCameraDevice {
     const ExternalCameraConfig& mCfg;
     std::vector<SupportedV4L2Format> mSupportedFormats;
     CroppingType mCroppingType;
+    v4l2_buf_type mCaptureType = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 
     std::weak_ptr<ExternalCameraDeviceSession> mSession =
             std::weak_ptr<ExternalCameraDeviceSession>();
