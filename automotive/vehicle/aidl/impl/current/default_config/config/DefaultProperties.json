@@ -2557,7 +2557,7 @@
             "property": "VehicleProperty::NIGHT_MODE",
             "defaultValue": {
                 "int32Values": [
-                    0
+                    1
                 ]
             }
         },
